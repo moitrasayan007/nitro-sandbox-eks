@@ -1,0 +1,4 @@
+# Kept deliberately small: every byte of this image is pinned by the Cedar policy.
+# Pin exact versions (and ideally --require-hashes) once you've built a known-good image.
+boto3>=1.35,<2
+cryptography>=43

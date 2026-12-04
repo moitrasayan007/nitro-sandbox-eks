@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: code-runner
+  namespace: sandbox-demo
+  labels: { app: code-runner }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: code-runner }
+  template:
+    metadata:
+      labels: { app: code-runner }
+      annotations:
+        # Per-sandbox throttles on shared node resources (see EKS "Considerations").
+        sandbox.amazonaws.com/conntrack-limit: "1024"
+        sandbox.amazonaws.com/dns-packets-per-second: "20"
+    spec:
+      # Annotations and runtimeClassName must live in the pod *template*.
+      runtimeClassName: isolated-sandbox
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: code-runner }
+      containers:
+        - name: runner
+          image: public.ecr.aws/docker/library/python:3.12-slim
+          command: ["python3", "/app/server.py"]
+          env:
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+          resources:
+            # On SMT (Intel/AMD) nodes sandboxes get whole cores; requesting
+            # 2 vCPUs avoids wasting a sibling thread. Graviton isn't affected.
+            requests: { cpu: "1", memory: 768Mi, ephemeral-storage: 256Mi }
+            limits: { cpu: "2", memory: 768Mi, ephemeral-storage: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: app, mountPath: /app, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: app
+          configMap: { name: code-runner }
+        - name: tmp
+          emptyDir: { sizeLimit: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: code-runner
+  namespace: sandbox-demo
+spec:
+  selector: { app: code-runner }
+  ports:
+    - { name: http, port: 8080, targetPort: http }

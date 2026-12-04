@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: confidential
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Bound to the KMS-decrypt role by the EKS Pod Identity association created in
+# the NitroSandbox-Confidential stack. Holding this role is NOT enough to read
+# the secret: the key policy also demands a matching sandbox attestation.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault
+  namespace: confidential
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault
+  namespace: confidential
+spec:
+  selector: { app: vault }
+  ports:
+    - { name: http, port: 8080, targetPort: http }

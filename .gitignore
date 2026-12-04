@@ -1,0 +1,11 @@
+node_modules/
+cdk.out/
+build/
+.tools/
+*.js
+!jest.config.js
+*.d.ts
+__pycache__/
+*.pyc
+.DS_Store
+cdk.context.json

@@ -1,0 +1,53 @@
+# Batch job that must never talk to anything: network-isolated boots the
+# microVM with no network device at all (no TAP/virtio-net, DNS, IMDS or Pod
+# Identity). Logs still flow over vsock. Use exec probes, not HTTP, here.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: offline-compute
+  namespace: sandbox-demo
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: { app: offline-compute }
+      annotations:
+        sandbox.amazonaws.com/network-isolated: "true"
+    spec:
+      runtimeClassName: isolated-sandbox
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: job
+          image: public.ecr.aws/docker/library/python:3.12-slim
+          command: ["python3", "-c"]
+          args:
+            - |
+              import os, socket, hashlib
+              nics = sorted(os.listdir("/sys/class/net"))
+              print("interfaces:", nics)
+              def attempt(what, fn):
+                  try:
+                      fn(); print(f"{what}: REACHABLE  <-- unexpected"); return False
+                  except OSError as e:
+                      print(f"{what}: blocked ({e.__class__.__name__}: {e})"); return True
+              ok = attempt("dns lookup", lambda: socket.getaddrinfo("aws.amazon.com", 443))
+              ok &= attempt("tcp 1.1.1.1:443", lambda: socket.create_connection(("1.1.1.1", 443), timeout=3))
+              ok &= attempt("imds", lambda: socket.create_connection(("169.254.169.254", 80), timeout=3))
+              ok &= nics in (["lo"], [])
+              # ...and still does useful work:
+              print("work:", hashlib.sha256(b"x" * 10_000_000).hexdigest()[:16])
+              print("RESULT:", "network-isolated OK" if ok else "NETWORK REACHABLE")
+              raise SystemExit(0 if ok else 1)
+          resources:
+            requests: { cpu: 500m, memory: 256Mi, ephemeral-storage: 64Mi }
+            limits: { cpu: "1", memory: 256Mi, ephemeral-storage: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }

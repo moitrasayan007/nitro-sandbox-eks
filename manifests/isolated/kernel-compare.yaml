@@ -1,0 +1,71 @@
+# Same container twice. The only difference is runtimeClassName.
+# `make verify-isolated` diffs their output: the sandboxed pod reports its own
+# guest kernel, boot id and block devices instead of the node's.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shared-kernel
+  namespace: sandbox-demo
+  labels: { app: kernel-compare, mode: runc }
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: probe
+      image: public.ecr.aws/amazonlinux/amazonlinux:2023
+      command: ["sh", "-c"]
+      args:
+        - |
+          echo "kernel=$(uname -r)"
+          echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
+          echo "product=$(cat /sys/class/dmi/id/product_name 2>/dev/null || echo n/a)"
+          echo "cpus=$(nproc)"
+          echo "mem=$(head -n1 /proc/meminfo)"
+          echo "disks=$(ls /sys/block | tr '\n' ' ')"
+          sleep infinity
+      resources:
+        requests: { cpu: 250m, memory: 128Mi, ephemeral-storage: 64Mi }
+        limits: { cpu: "1", memory: 256Mi, ephemeral-storage: 64Mi }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: ["ALL"] }
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nitro-sandboxed
+  namespace: sandbox-demo
+  labels: { app: kernel-compare, mode: isolated-sandbox }
+spec:
+  runtimeClassName: isolated-sandbox   # <- the whole opt-in
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: probe
+      image: public.ecr.aws/amazonlinux/amazonlinux:2023
+      command: ["sh", "-c"]
+      args:
+        - |
+          echo "kernel=$(uname -r)"
+          echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
+          echo "product=$(cat /sys/class/dmi/id/product_name 2>/dev/null || echo n/a)"
+          echo "cpus=$(nproc)"
+          echo "mem=$(head -n1 /proc/meminfo)"
+          echo "disks=$(ls /sys/block | tr '\n' ' ')"
+          sleep infinity
+      resources:
+        requests: { cpu: 250m, memory: 128Mi, ephemeral-storage: 64Mi }
+        limits: { cpu: "1", memory: 256Mi, ephemeral-storage: 64Mi }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: ["ALL"] }

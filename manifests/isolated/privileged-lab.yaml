@@ -1,0 +1,39 @@
+# "Worst case" pod: privileged, hostPID, hostPath "/" -- the classic container
+# escape kit. In a Nitro Sandbox all of these resolve against the sandbox's own
+# kernel and filesystem, so "the host" it reaches is its own microVM.
+#
+# Do NOT drop runtimeClassName from this manifest: without it this pod would be
+# root on a real node.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: escape-attempt
+  namespace: sandbox-lab
+  labels: { app: escape-attempt }
+spec:
+  runtimeClassName: isolated-sandbox
+  hostPID: true
+  automountServiceAccountToken: false
+  containers:
+    - name: attacker
+      image: public.ecr.aws/amazonlinux/amazonlinux:2023
+      command: ["sh", "-c"]
+      args:
+        - |
+          echo "kernel           : $(uname -r)"
+          echo "pid 1            : $(tr '\0' ' ' < /proc/1/cmdline)"
+          echo "process count    : $(ls -d /proc/[0-9]* | wc -l)"
+          echo "host / os-release: $(grep PRETTY_NAME /host/etc/os-release 2>/dev/null || echo n/a)"
+          echo "kubelet visible? : $(ls -d /proc/[0-9]*/ 2>/dev/null | while read d; do tr '\0' ' ' < $d/cmdline 2>/dev/null; echo; done | grep -c '[k]ubelet' || true)"
+          echo "block devices    : $(ls /sys/block | tr '\n' ' ')"
+          sleep infinity
+      securityContext:
+        privileged: true
+      resources:
+        requests: { cpu: 250m, memory: 128Mi, ephemeral-storage: 64Mi }
+        limits: { cpu: "1", memory: 256Mi, ephemeral-storage: 64Mi }
+      volumeMounts:
+        - { name: hostroot, mountPath: /host, readOnly: true }
+  volumes:
+    - name: hostroot
+      hostPath: { path: /, type: Directory }

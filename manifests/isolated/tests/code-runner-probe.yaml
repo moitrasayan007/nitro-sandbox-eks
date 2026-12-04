@@ -1,0 +1,52 @@
+# Client for the code-runner (the NetworkPolicy only admits role=code-runner-client).
+# Runs on a normal node; submits code to the sandboxed runners and checks results.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: code-runner-probe
+  namespace: sandbox-demo
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels: { role: code-runner-client }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: probe
+          image: public.ecr.aws/docker/library/python:3.12-slim
+          command: ["python3", "-c"]
+          args:
+            - |
+              import json, urllib.request
+              BASE = "http://code-runner.sandbox-demo.svc.cluster.local:8080"
+              def run(code):
+                  req = urllib.request.Request(BASE + "/run", data=code.encode(), method="POST")
+                  return json.load(urllib.request.urlopen(req, timeout=30))
+              info = json.load(urllib.request.urlopen(BASE + "/info", timeout=30))
+              print("runner sees:", json.dumps(info, indent=2))
+              checks = {
+                "runs code": run("print(6*7)")["stdout"].strip() == "42",
+                "no egress": "blocked" in run(
+                    "import socket\n"
+                    "try:\n socket.create_connection(('1.1.1.1',443),timeout=3); print('open')\n"
+                    "except OSError: print('blocked')")["stdout"],
+                # killed by the wall-clock timeout or RLIMIT_CPU, whichever fires first
+                "runaway code killed": run("while True: pass").get("exit_code") != 0,
+              }
+              for name, ok in checks.items():
+                  print(("PASS " if ok else "FAIL ") + name)
+              raise SystemExit(0 if all(checks.values()) else 1)
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
